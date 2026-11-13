@@ -26,6 +26,7 @@ usb_peer(){
 }
 HOST=${1:-${FRAME_STREAM_FRAME_IP:-$(usb_peer || true)}}
 [ -n "$HOST" ] || { echo "frame-audio-tx: no USB-C tether on $USB_NET.x (set FRAME_STREAM_USB_NET); give the headset's address: frame-audio-tx <frame-ip>" >&2; exit 2; }
+[[ "${2:-9950}" =~ ^[0-9]{1,5}$ ]] || { echo "frame-audio-tx: port must be a number" >&2; exit 2; }
 echo "frame-audio-tx: sending to $HOST:${2:-9950}" >&2
 PATH=$PATH:/opt/homebrew/bin:/usr/local/bin   # Homebrew's sox, also when started from a non-login shell
 command -v sox >/dev/null || { echo "frame-audio-tx: needs sox (brew install sox)" >&2; exit 2; }

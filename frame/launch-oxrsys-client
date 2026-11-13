@@ -1,18 +1,30 @@
 #!/bin/bash
 # OXRSys Steam Frame client (demonixis/oxrsys PR #30 + patches/client), built on the headset by frame/install.sh
 # into <source>/build-frame. The source is OXRSYS_CLIENT_SRC when set, else the directory install.sh recorded in
-# ~/games/oxrsys/client-src, else ~/src/oxrsys (install.sh and uninstall.sh resolve it the same way). Runs on the host (SteamOS ships FFmpeg 61), with the Steam Linux Runtime 4 ARM64
+# ~/games/oxrsys/client-src, else ~/src/oxrsys (install.sh and uninstall.sh resolve it the same way). Runs on the host, against the FFmpeg the OS ships (61 before SteamOS 20261106, 62 since), with the Steam Linux Runtime 4 ARM64
 # libopenxr_loader.so.1 copied into ./lib; the loader finds SteamVR through ~/.config/openxr/1/active_runtime.json.
 # Usage: launch-oxrsys-client <server-ip>
+#        launch-oxrsys-client --check     only the preflight below: exit 0 = the client can load, 3 = it cannot (no run)
+# The preflight (2026-11-11): SteamOS 20261106 moved FFmpeg 61 -> 62 under a client built on the old one, and the
+# client died with exit 127 in the unit log while frame-stream up reported a start. Every start now asks the dynamic
+# linker first and refuses with the missing library's name and the fix (rebuild: frame/install.sh).
 export LD_LIBRARY_PATH=$HOME/games/oxrsys/lib:/opt/steamvr/bin/linuxarm64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
 export FRAME_CLIENT_STREAM=1
 # The measured defaults (orientation not predicted, FRAME_CLIENT_PREDICT_MS turns it back on; position extrapolated 40 ms by a 100 ms
 # low-passed velocity, displayed eye position on the stamp, deadband off, sRGB linearisation on) live IN THE BINARY
 # since 2026-10-21 (review H2: the upstream PR carries only the binary, and it shipped the rejected settings). Any
 # FRAME_CLIENT_* in the environment still overrides; oxrsys-client lists the knobs.
-export FRAME_CLIENT_SERVER=${1:?server ip}
 SRC=${OXRSYS_CLIENT_SRC:-}
 if [ -z "$SRC" ] && [ -r "$HOME/games/oxrsys/client-src" ]; then SRC=$(cat "$HOME/games/oxrsys/client-src"); fi
 SRC=${SRC:-$HOME/src/oxrsys}
-[ -x "$SRC/build-frame/steam_frame_client" ] || { echo "launch-oxrsys-client: no client at $SRC/build-frame/steam_frame_client; run frame/install.sh" >&2; exit 1; }
+BIN=$SRC/build-frame/steam_frame_client
+[ -x "$BIN" ] || { echo "launch-oxrsys-client: no client at $BIN; run frame/install.sh" >&2; exit 3; }
+missing=$(ldd "$BIN" 2>&1 | awk '/not found/{print $1}' | sort -u | tr '\n' ' ')
+if [ -n "$missing" ]; then
+  have=$(ls /usr/lib/libavcodec.so.[0-9]* 2>/dev/null | sed -n 's|.*/libavcodec\.so\.\([0-9]*\)$|\1|p' | head -1)
+  echo "launch-oxrsys-client: $BIN cannot start: ${missing% } not found${have:+ (this OS has libavcodec.so.$have)}. The OS changed its libraries since the client was built (a SteamOS update?); rebuild it: frame/install.sh" >&2
+  exit 3
+fi
+[ "${1:-}" = --check ] && { echo "client ok: $BIN loads (built $(date -r "$BIN" +%F))"; exit 0; }
+export FRAME_CLIENT_SERVER=${1:?server ip}
 exec "$SRC/build-frame/steam_frame_client" --stream

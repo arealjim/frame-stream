@@ -523,8 +523,6 @@ This comes from reading the code, not from a run. If you try it, please open an 
 
 ## Credits
 
-Built by one person with a lot of help from Claude (Anthropic's model, working in Claude Code): the client and
-runtime patches, the measurements and these docs were a collaboration.
 OXRSys is [demonixis](https://github.com/demonixis)'s project. The Steam Frame client began as [Nick Burns](https://github.com/nburns)'s
 pull request #30, "Add a Steam Frame client (draft)". The patches in `patches/client` build on that work.
 
@@ -545,14 +543,18 @@ need attend silent retreats ([donate](https://opendharmafoundation.org/donate/))
 
 ## Upstream
 
-The runtime fixes and most of the client series are meant for OXRSys. Seven are merged
+The runtime fixes and most of the client series are meant for OXRSys. Eighteen are merged
 ([#53](https://github.com/demonixis/oxrsys/pull/53), [#54](https://github.com/demonixis/oxrsys/pull/54),
-[#56](https://github.com/demonixis/oxrsys/pull/56), [#59](https://github.com/demonixis/oxrsys/pull/59),
-[#61](https://github.com/demonixis/oxrsys/pull/61), [#63](https://github.com/demonixis/oxrsys/pull/63),
-[#65](https://github.com/demonixis/oxrsys/pull/65)), seven are open ([#55](https://github.com/demonixis/oxrsys/pull/55),
-[#57](https://github.com/demonixis/oxrsys/pull/57), [#60](https://github.com/demonixis/oxrsys/pull/60),
-[#62](https://github.com/demonixis/oxrsys/pull/62), [#64](https://github.com/demonixis/oxrsys/pull/64),
-[#66](https://github.com/demonixis/oxrsys/pull/66), [#67](https://github.com/demonixis/oxrsys/pull/67)), and the rest are not yet proposed. The patches
+[#55](https://github.com/demonixis/oxrsys/pull/55), [#56](https://github.com/demonixis/oxrsys/pull/56),
+[#57](https://github.com/demonixis/oxrsys/pull/57), [#59](https://github.com/demonixis/oxrsys/pull/59),
+[#60](https://github.com/demonixis/oxrsys/pull/60), [#61](https://github.com/demonixis/oxrsys/pull/61),
+[#62](https://github.com/demonixis/oxrsys/pull/62), [#63](https://github.com/demonixis/oxrsys/pull/63),
+[#64](https://github.com/demonixis/oxrsys/pull/64), [#65](https://github.com/demonixis/oxrsys/pull/65),
+[#66](https://github.com/demonixis/oxrsys/pull/66), [#67](https://github.com/demonixis/oxrsys/pull/67),
+[#71](https://github.com/demonixis/oxrsys/pull/71), [#84](https://github.com/demonixis/oxrsys/pull/84),
+[#85](https://github.com/demonixis/oxrsys/pull/85), [#86](https://github.com/demonixis/oxrsys/pull/86)),
+[#108](https://github.com/demonixis/oxrsys/pull/108) (an encoder benchmark) is open, and the rest are not yet
+proposed. The patches
 here stay on the upstream commit they were made against (`b41d892`, before the merges), so they apply as they are.
 
 ## Licence
@@ -565,3 +567,5 @@ tether-unreal (MIT, see `engines/unreal/Plugins/FrameXR/LICENSE-tether.txt`). In
 LGPL-2.1-or-later like Wine, and `opencomposite-mingw.patch` modifies OpenComposite and is GPL-3.0 like it (so is
 the `openvr_api.dll` it builds); the Steam webhelper wrapper is notpop's steam-on-m1-wine (MIT) with our flags. Epic's and Unity's template files are
 not included; the scripts make them from your own editor install.
+
+Made with help from Claude.

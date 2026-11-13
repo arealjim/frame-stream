@@ -224,7 +224,7 @@ fi
 # A Quest has no use for steps 6 and 7 (its app plays no game sound; the doctor checks a Frame): quest/quest-test.sh
 # takes over from here.
 if [ "$quest" = 1 ]; then
-  [ "$check" = 1 ] && { echo; echo "   $todo thing(s) missing."; exit $([ $todo = 0 ] && echo 0 || echo 1); }
+  [ "$check" = 1 ] && { echo; echo "   $todo thing(s) missing."; exit "$([ $todo = 0 ] && echo 0 || echo 1)"; }
   echo; echo "${b}Mac side ready.${n} quest/quest-test.sh goes on from here (QUEST.md)."; exit 0
 fi
 
@@ -239,7 +239,7 @@ fi
 
 # ---- 7. doctor ------------------------------------------------------------------------------------------------
 step "7/7 check"
-if [ "$check" = 1 ]; then echo "   $todo thing(s) missing."; exit $([ $todo = 0 ] && echo 0 || echo 1); fi
+if [ "$check" = 1 ]; then echo "   $todo thing(s) missing."; exit "$([ $todo = 0 ] && echo 0 || echo 1)"; fi
 if [ "$SRC" != "$HOME/src/oxrsys" ]; then   # frame-stream looks in ~/src/oxrsys unless told otherwise
   export FRAME_STREAM_RUNTIME="$SRC/build/macos-arm64/runtime"
   say "the runtime is in $SRC, not ~/src/oxrsys: put this line in ~/.zprofile so frame-stream finds it:"

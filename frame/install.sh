@@ -66,9 +66,29 @@ json=$(ls "$lib"/libjsoncpp.so.* 2>/dev/null | sort -V | tail -1 || true)
 if [ -n "$json" ]; then cp -L "$json" "$GAME/lib/libjsoncpp.so.26"; else say "note: no libjsoncpp beside the loader; if the client fails to start, look for libjsoncpp.so.26 in the runtime"; fi
 say "loader: $lib"
 
-# 3. build
+# 2b. OpenXR headers: SteamOS shipped them in /usr/include until BUILD_ID 20261106 dropped them (2026-11-11). When the
+#     OS has none, the Khronos SDK's headers at a pinned release go into $GAME (home survives OS updates).
+XRH=""
+if [ ! -f /usr/include/openxr/openxr.h ]; then
+  XRTAG=release-1.1.63
+  if [ ! -f "$GAME/openxr-sdk/include/openxr/openxr.h" ]; then
+    say "the OS has no OpenXR headers; fetching Khronos OpenXR-SDK $XRTAG headers into $GAME/openxr-sdk"
+    rm -rf "$GAME/openxr-sdk"
+    git -c advice.detachedHead=false clone -q --depth 1 -b "$XRTAG" https://github.com/KhronosGroup/OpenXR-SDK "$GAME/openxr-sdk" \
+      || die "cannot fetch the OpenXR headers ($XRTAG) from GitHub"
+  fi
+  XRH=$GAME/openxr-sdk/include
+fi
+
+# 3. build. ninja does not see a library the OS swapped underneath (FFmpeg 61 -> 62 in SteamOS 20261106), so a
+#    client that no longer loads is rebuilt from clean rather than declared up to date.
+if [ -x build-frame/steam_frame_client ] && LD_LIBRARY_PATH="$GAME/lib" ldd build-frame/steam_frame_client 2>&1 | grep -q 'not found'; then
+  say "the built client no longer loads ($(LD_LIBRARY_PATH="$GAME/lib" ldd build-frame/steam_frame_client 2>&1 | awk '/not found/{print $1}' | tr '\n' ' ')); rebuilding from clean"
+  ninja -C build-frame -t clean >/dev/null
+fi
 $NICE cmake -S clients/steam-frame -B build-frame -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_DISABLE_FIND_PACKAGE_OpenXR=ON -DOPENXR_LOADER_LIB="$GAME/lib/libopenxr_loader.so.1" >/dev/null
+  -DCMAKE_DISABLE_FIND_PACKAGE_OpenXR=ON -DOPENXR_LOADER_LIB="$GAME/lib/libopenxr_loader.so.1" \
+  -DOPENXR_INCLUDE_DIR="$XRH" >/dev/null
 say "building (niced, three jobs; a fresh build takes a while)"
 t0=$SECONDS
 $NICE ninja -C build-frame -j3 steam_frame_client >/dev/null
@@ -80,6 +100,7 @@ install -m 755 "$here/oxrsys-client" "$HOME/.local/bin/oxrsys-client"
 install -m 755 "$here/launch-oxrsys-client" "$GAME/launch-oxrsys-client"
 printf '%s\n' "$SRC" > "$GAME/client-src"   # the launcher runs $SRC/build-frame/steam_frame_client
 install -m 755 "$here/frame-audio-rx" "$HOME/.local/bin/frame-audio-rx"   # game sound from the Mac (wine/README.md)
+LD_LIBRARY_PATH="$GAME/lib:/opt/steamvr/bin/linuxarm64" "$GAME/launch-oxrsys-client" --check | sed 's/^/install: /' || die "the client was built but does not load (above)"
 [ -f "$HOME/.config/openxr/1/active_runtime.json" ] || say "warning: no ~/.config/openxr/1/active_runtime.json; start SteamVR once so the loader can find it"
 
 # 5. the refresh-rate tool (the Frame runs OpenXR apps at 72 Hz unless told otherwise)

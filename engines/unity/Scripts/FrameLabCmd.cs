@@ -3,6 +3,11 @@
 // each line applied and logged "frame-lab cmd: ...", then the file is deleted. "help" lists the verbs.
 // Every 5 s: "frame-lab perf: fps, cpu/gpu ms (FrameTimingManager), draw calls, setpass, tris, batches, the head
 // position and yaw, and the knob state" - one line that says whether a view is CPU-, GPU- or submission-bound.
+// 2026-11-06 (perf Q10, Bistro bimodal per launch): cpu is the whole frame interval, waits included, so it cannot say
+// CPU-bound. The line now also carries the work split from the same FrameTiming struct (mainwork = main thread frame,
+// render = render thread frame, presentwait = main thread waiting on present/xrWaitFrame; mainwork minus presentwait is
+// main-thread work) and the XR display's view: hz (refresh rate it reports), dropped and presents over the 5 s (? when
+// the provider does not implement the stat).
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -23,7 +28,9 @@ namespace FrameLab
         float minFps = 999f; float lastT;
         ProfilerRecorder drawCalls, setPass, tris, batches, mainThread;
         readonly FrameTiming[] timing = new FrameTiming[1];
-        double cpuSum, gpuSum; int timingN;
+        double cpuSum, gpuSum, mainSum, renderSum, waitSum; int timingN;
+        readonly List<XRDisplaySubsystem> displays = new List<XRDisplaySubsystem>();
+        int dropped0 = -1, presents0 = -1;
         Camera cam;
         // Tour (2026-10-24: simulate a wearer flying around inside the scene, for off-head runs): the origin flies a
         // closed loop through the scene's busy middle at head height and above, the view sweeping yaw and pitch the way a
@@ -37,7 +44,7 @@ namespace FrameLab
         const string Help = "scale <f> | msaa <0|2|4|8> | shadows <0 off|1 hard|2 soft> | shadowdist <m> | cascades <1|2|4> | shadowres <0..3>"
             + " | lodbias <f> | far <m> | pixellights <n> | lights <0|1 (non-sun)> | sun <0|1> | texlimit <0..3> | aniso <0|1|2>"
             + " | hdr <0|1> | instancing <0|1> | batch (static-combine the scene, one way) | goto <x> <y> <z> [yaw]"
-            + " | tour [loops] [m/s] | tour stop | load <scene> | scenes | mirror <0|1|2> (Mac window: none, one eye, both) | warm | every <s> | state | help";
+            + " | tour [loops] [m/s] | tour stop | load <scene> | scenes | mirror <0|1|2> (Mac window: none, one eye, both) | vsync <0|1|2> | queued <n> | warm | every <s> | state | help";
 
         static bool F(string s, out float v) => float.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out v);
 
@@ -46,6 +53,9 @@ namespace FrameLab
             path = Environment.GetEnvironmentVariable("FRAMELAB_CMDFILE");
             if (string.IsNullOrEmpty(path)) path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Personal), "src/logs/unity-cmd.txt");
             cam = GetComponent<Camera>();
+            // 2026-11-10 (measured on a test stand): the runtime's xrWaitFrame paces the XR frame; vsync 1 also paced it on the Mac window once
+            // that window was on screen (Bistro, no client: 51 fps in front, 90 at vsync 0 or hidden). `vsync 1` restores it.
+            QualitySettings.vSyncCount = 0;
             lights = FindObjectsByType<Light>(FindObjectsSortMode.None);
             drawCalls = ProfilerRecorder.StartNew(ProfilerCategory.Render, "Draw Calls Count");
             setPass = ProfilerRecorder.StartNew(ProfilerCategory.Render, "SetPass Calls Count");
@@ -65,7 +75,8 @@ namespace FrameLab
                 + " msaa " + QualitySettings.antiAliasing + " shadows " + QualitySettings.shadows + " shadowdist " + QualitySettings.shadowDistance
                 + " cascades " + QualitySettings.shadowCascades + " shadowres " + QualitySettings.shadowResolution + " lodbias " + QualitySettings.lodBias
                 + " far " + (cam ? cam.farClipPlane : 0) + " pixellights " + QualitySettings.pixelLightCount + " texlimit " + QualitySettings.globalTextureMipmapLimit
-                + " aniso " + QualitySettings.anisotropicFiltering + " hdr " + (cam && cam.allowHDR) + " mirror " + XRSettings.gameViewRenderMode;
+                + " aniso " + QualitySettings.anisotropicFiltering + " hdr " + (cam && cam.allowHDR) + " mirror " + XRSettings.gameViewRenderMode
+                + " vsync " + QualitySettings.vSyncCount + " queued " + QualitySettings.maxQueuedFrames + " target " + Application.targetFrameRate;
         }
 
         void Update()
@@ -74,7 +85,11 @@ namespace FrameLab
             float now = Time.unscaledTime, dt = now - lastT; lastT = now;
             if (dt > 0) minFps = Mathf.Min(minFps, 1f / dt);
             FrameTimingManager.CaptureFrameTimings();
-            if (FrameTimingManager.GetLatestTimings(1, timing) > 0) { cpuSum += timing[0].cpuFrameTime; gpuSum += timing[0].gpuFrameTime; timingN++; }
+            if (FrameTimingManager.GetLatestTimings(1, timing) > 0)
+            {
+                cpuSum += timing[0].cpuFrameTime; gpuSum += timing[0].gpuFrameTime; timingN++;
+                mainSum += timing[0].cpuMainThreadFrameTime; renderSum += timing[0].cpuRenderThreadFrameTime; waitSum += timing[0].cpuMainThreadPresentWaitTime;
+            }
             if (touring) TourTick(dt, now);
             if (now >= nextReport)
             {
@@ -84,10 +99,11 @@ namespace FrameLab
                     Debug.Log("frame-lab perf: fps " + (frames / reportEvery).ToString("F1", CultureInfo.InvariantCulture) + " (min " + minFps.ToString("F0") + ")"
                         + " cpu " + (timingN > 0 ? cpuSum / timingN : 0).ToString("F2", CultureInfo.InvariantCulture) + " ms gpu " + (timingN > 0 ? gpuSum / timingN : 0).ToString("F2", CultureInfo.InvariantCulture) + " ms"
                         + " main " + (mainThread.Valid ? mainThread.LastValue * 1e-6 : 0).ToString("F2", CultureInfo.InvariantCulture) + " ms"
+                        + " mainwork " + Avg(mainSum) + " render " + Avg(renderSum) + " presentwait " + Avg(waitSum) + " ms" + XrStats()
                         + " draws " + drawCalls.LastValue + " setpass " + setPass.LastValue + " batches " + batches.LastValue + " tris " + tris.LastValue
                         + " at " + h.position.ToString("F1") + " yaw " + h.eulerAngles.y.ToString("F0") + " pitch " + h.eulerAngles.x.ToString("F0") + " | " + State());
                 }
-                frames = 0; minFps = 999f; cpuSum = gpuSum = 0; timingN = 0; nextReport = now + reportEvery;
+                frames = 0; minFps = 999f; cpuSum = gpuSum = mainSum = renderSum = waitSum = 0; timingN = 0; nextReport = now + reportEvery;
             }
             if (now < nextPoll) return;
             nextPoll = now + 0.5f;
@@ -95,6 +111,22 @@ namespace FrameLab
             string[] lines;
             try { lines = File.ReadAllLines(path); File.Delete(path); } catch (Exception e) { Debug.LogWarning("frame-lab cmd: " + e.Message); return; }
             foreach (var raw in lines) Apply(raw.Trim());
+        }
+
+        string Avg(double sum) { return (timingN > 0 ? sum / timingN : 0).ToString("F2", CultureInfo.InvariantCulture); }
+
+        // the XR display's own counters; dropped and presents are deltas since the last perf line
+        string XrStats()
+        {
+            XRDisplaySubsystem d = null;
+            SubsystemManager.GetSubsystems(displays);
+            foreach (var x in displays) if (x.running) { d = x; break; }
+            if (d == null) return " hz ? dropped ? presents ?";
+            string hz = d.TryGetDisplayRefreshRate(out float r) ? r.ToString("F1", CultureInfo.InvariantCulture) : "?";
+            string dr = "?", pr = "?";
+            if (d.TryGetDroppedFrameCount(out int dc)) { if (dropped0 >= 0) dr = (dc - dropped0).ToString(); dropped0 = dc; }
+            if (d.TryGetFramePresentCount(out int pc)) { if (presents0 >= 0) pr = (pc - presents0).ToString(); presents0 = pc; }
+            return " hz " + hz + " dropped " + dr + " presents " + pr;
         }
 
         void TourStart()
@@ -200,6 +232,10 @@ namespace FrameLab
                 // 2026-10-24: does keeping the picture off the Mac screen buy speed or battery? mirror 0 stops the
                 // desktop copy of the eyes (one fewer blit + WindowServer compositing) so the two can be A/B timed.
                 case "mirror" when ok: XRSettings.gameViewRenderMode = v <= 0 ? GameViewRenderMode.None : v >= 2 ? GameViewRenderMode.BothEyes : GameViewRenderMode.LeftEye; break;
+                // 2026-11-10: the 90 fps launches ran with the Mac locked and
+                // the 64 fps ones unlocked, so does the Mac window's own vsync pace the XR frame once it is on screen?
+                case "vsync" when ok: QualitySettings.vSyncCount = (int)v; break;
+                case "queued" when ok: QualitySettings.maxQueuedFrames = (int)v; break;
                 // the tour's first loop ran ~44 fps and the second a flat 90: first sight of each shader/texture costs.
                 // warm compiles every loaded shader variant up front, so a first visit can be timed without that cost.
                 // more than one test environment in one player (one firewall approval): every scene in the build has its own rig

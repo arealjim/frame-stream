@@ -71,7 +71,7 @@ pack(){
       echo "quest app: $(adb shell -n dumpsys package $PKG 2>/dev/null | awk -F= '/versionName/{print $2; exit}' | tr -d '\r')"
     fi
   } > "$OUT/system.txt"
-  local z="$HOME/Desktop/frame-stream-quest-results-$(date +%Y%m%d-%H%M).zip"
+  local z; z="$HOME/Desktop/frame-stream-quest-results-$(date +%Y%m%d-%H%M).zip"
   ( cd "$(dirname "$OUT")" && zip -qr "$z" "$(basename "$OUT")" ) || die "could not make the zip"
   echo; echo "${b}Done.${n} Your results: $z"
   say "It holds the runtime's logs, the Quest app's own log lines, the Godot log, your answers and system.txt (Mac"
@@ -177,7 +177,7 @@ if [ "$check" = 0 ] && [ -f "$APK" ]; then
   fi
 fi
 
-if [ "$check" = 1 ]; then echo; echo "   $todo thing(s) missing."; exit $([ $todo = 0 ] && echo 0 || echo 1); fi
+if [ "$check" = 1 ]; then echo; echo "   $todo thing(s) missing."; exit "$([ $todo = 0 ] && echo 0 || echo 1)"; fi
 [ -x "$GODOT" ] || die "no Godot at $GODOT (install.sh step 4)"
 
 # ---- settings for a Quest --------------------------------------------------------------------------------------

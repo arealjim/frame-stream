@@ -328,6 +328,10 @@ cmd_up(){
   mkdir -p "$LOGS"
   [ -f "$RUNTIME_DIR/oxrsys-runtime.json" ] || die "no OXRSys runtime at $RUNTIME_DIR (build it per the README, or set FRAME_STREAM_RUNTIME)"
   frame true || die "cannot ssh to the headset as '$FRAME' (set FRAME_STREAM_FRAME, or add Host frame to ~/.ssh/config)"
+  # The client must be able to load before anything starts on the Mac: an OS update can swap the libraries it was built
+  # on (SteamOS 20261106 moved FFmpeg 61 to 62, 2026-11-11) and it then dies in its unit log behind a reported start.
+  local chk crc=0; chk=$(frame '~/.local/bin/oxrsys-client check' 2>&1) || crc=$?
+  [ "$crc" = 3 ] && die "the headset client cannot start: ${chk##*launch-oxrsys-client: }"
   local skip="" up_now; if [ "$app" = external ]; then skip=$(runtime_status | awk '$4=="alive"{print $3}'); fi
   up_now=$(streams_up "$skip")
   if [ -n "$up_now" ]; then
@@ -559,7 +563,8 @@ cmd_passthrough(){
   frame "printf '%s\\n' '$line' > \${XDG_RUNTIME_DIR:-/run/user/\$(id -u)}/frame-passthrough" && say "passthrough: $line"
 }
 
-cmd_log(){ frame "journalctl --user -u oxrsys-client --no-pager -o short-precise $(printf '%q ' "$@") | grep -E '$FILTER' || true"; }   # no matching line is an empty answer, not a failure
+# No arguments = none: printf '%q ' with none prints '' , which journalctl takes as an empty match and refuses.
+cmd_log(){ frame "journalctl --user -u oxrsys-client --no-pager -o short-precise $([ $# -eq 0 ] || printf '%q ' "$@") | grep -E '$FILTER' || true"; }   # no matching line is an empty answer, not a failure
 
 # The two-link setup: the headset hosts a hotspot for the Mac and stays on the house Wi-Fi, on one radio. It holds
 # when the two links sit on different bands and the house link never scans. Read-only: nothing here changes either end.

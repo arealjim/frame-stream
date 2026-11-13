@@ -97,7 +97,7 @@ send it to whoever gave you this page.
 - the settings each run used (`settings.toml`) and your answers (`answers.txt`, `compare.txt`);
 - `system.txt`: your Mac's model, chip and memory, the macOS version, and the headset's model and software version.
 
-The logs contain your Mac's user name (in file paths) and its address on your home network (like 192.168.1.20,
+The logs contain your Mac's user name (in file paths) and its address on your home network (like 198.51.100.20,
 which is not reachable from the internet). Nothing is sent anywhere by the script: you send the zip.
 
 ## If something goes wrong

@@ -39,7 +39,10 @@
 #                                          wear, patch 0013; the warp corrects rotation, never position); 1 = predict both
 # Every FRAME_CLIENT_* variable in the environment is forwarded into the unit.
 case "$1" in
+  check) exec "$HOME/games/oxrsys/launch-oxrsys-client" --check ;;
   start) shift
+      # Refuse here, where the caller sees it: once systemd-run returns, a client that cannot load dies in the unit log.
+      "$HOME/games/oxrsys/launch-oxrsys-client" --check >/dev/null || exit 3
       export FRAME_CLIENT_DECODER=${FRAME_CLIENT_DECODER:-hevc_v4l2m2m}
       # Prediction off (worn, 2026-10-22): 40 ms made head-locked content jitter at rest; at 0 the chart is still
       # and fast turns are clean, the rate lock having fixed what prediction was for.
@@ -57,5 +60,5 @@ case "$1" in
   stop) systemctl --user stop oxrsys-client ;;
   status) systemctl --user status oxrsys-client --no-pager | head -8 ;;
   log) shift; journalctl --user -u oxrsys-client --no-pager --output=cat "$@" ;;
-  *) echo "usage: oxrsys-client start <server-ip>|stop|status|log [-f|-n N]"; exit 2 ;;
+  *) echo "usage: oxrsys-client start <server-ip>|check|stop|status|log [-f|-n N]"; exit 2 ;;
 esac

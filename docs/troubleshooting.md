@@ -296,6 +296,10 @@ MSAA 3D Disabled, Screen Space AA FXAA). `engines/godot` ships like that: 0 of t
 60 s run, against 10,800 (90 frames/s, two eyes) with MSAA 2x, both at a steady 90 Hz. The alternative is to
 stop submitting depth (`openxr/submit_depth_buffer=false`) and keep MSAA, which loses head translation.
 
+A script that sets MSAA (`get_viewport().msaa_3d`) overrides the project setting and brings the error back. If your
+game has an MSAA option, give it FXAA (`get_viewport().screen_space_aa`) when
+`RenderingServer.get_current_rendering_method()` is `forward_plus` and XR is on.
+
 The error is not what makes Godot quit (previous entry): the Godot editor that `frame-stream` runs refuses the pass
 before it reaches the GPU, and the Mac-only launch loops, which ran with this error on every frame, never lost the
 GPU. An exported game is built without those checks; export with MSAA off too.

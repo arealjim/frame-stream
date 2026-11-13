@@ -211,6 +211,7 @@ frame-audio-rx start                     # USB-C
 frame-audio-rx start <mac-ip>            # Wi-Fi: it says hello first, so the headset's firewall lets the reply in
 ```
 
+
 Pass the game the arguments Steam would. Half-Life: Alyx without `-vr` starts flat and crashes in its renderer; Steam
 launches it as `hlvr.exe -vr -steam -noasserts -nopassiveasserts +map startup`. `strings appcache/appinfo.vdf | grep -A3
 <exe name>` in the Steam folder shows a game's.
@@ -349,7 +350,7 @@ UEVR hands the game.
 |---|---|---|
 | Beat Saber | native OpenXR | plays worn, 90 Hz |
 | Sifu (Epic) | UEVR | plays worn; synchronized sequential; keyboard for its first menus |
-| Pistol Whip | native OpenXR | streams at 90; worn: the game draws no guns yet |
+| Pistol Whip | native OpenXR | streams at 90; worn, its guns draw since runtime patch 0057 |
 | Astroneer | UEVR | stereo reaches the runtime off-head; not yet played |
-| Half-Life: Alyx | OpenComposite | plays worn, 90 Hz, hands and fingers; the left trigger finger twitches now and then |
-| Titanfall 2 VR | Northstar | blocked: the EA app does not install under this Wine |
+| Half-Life: Alyx | OpenComposite | plays worn, 90 Hz, hands, fingers and throws; full size by default with the frame-timing patch (above); the left trigger finger twitches now and then |
+| Titanfall 2 VR | Northstar | streams at 90 fps as far as the mod's calibration screen in the headset; not playable yet, and the runtime fix it needs is not in this release |
