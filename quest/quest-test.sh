@@ -56,7 +56,29 @@ brew_env(){ for p in /opt/homebrew/bin/brew /usr/local/bin/brew; do [ -x "$p" ] 
 [ "$(uname -m)" = arm64 ] || die "frame-stream needs an Apple Silicon Mac (this one reports $(uname -m))"
 [ "$(id -u)" != 0 ] || die "run it as yourself, not with sudo"
 [ -x "$HERE/install.sh" ] && [ -d "$HERE/patches/runtime" ] || die "run it from a full copy of this repository"
+# Android platform-tools 37.0.1 on macOS aborts with libc++abi ("mutex lock failed") when its
+# mDNS discovery thread probes certain LAN devices. USB ADB does not need mDNS.
+export ADB_MDNS="${ADB_MDNS:-0}"
 brew_env || true
+
+quest_usb_ss_stats(){
+  # Print "<port> link-error-count=<N> enum-failures=<M>" if a Meta/Quest device (VID 0x2833 = 10291)
+  # is currently attached under an Apple Silicon SuperSpeed (USB 3.x) root port.
+  ioreg -r -c AppleUSB30XHCIARMPort -l 2>/dev/null | awk '
+    /^\+-o usb-drd/ {
+      if (hit) printf "%s link-error-count=%s enum-failures=%s\n", port, lec, enumf
+      port=$2; sub(/@.*/, "", port); lec="0"; enumf="0"; hit=0
+    }
+    /"link-error-count" = / { lec=$NF }
+    /"kPortStatEnumerationFailureCount"=/ {
+      s=$0; sub(/.*"kPortStatEnumerationFailureCount"=/, "", s); sub(/[^0-9].*/, "", s); enumf=s
+    }
+    /"idVendor" = 10291$/ || /"USB Product Name" = ".*(Quest|Oculus)/ { hit=1 }
+    END {
+      if (hit) printf "%s link-error-count=%s enum-failures=%s\n", port, lec, enumf
+    }
+  '
+}
 
 # ---- results ---------------------------------------------------------------------------------------------------
 pack(){
@@ -69,6 +91,8 @@ pack(){
     if command -v adb >/dev/null && [ "$(adb get-state 2>/dev/null)" = device ]; then
       echo "headset: $(adb shell -n getprop ro.product.model | tr -d '\r') / OS $(adb shell -n getprop ro.build.version.incremental | tr -d '\r')"
       echo "quest app: $(adb shell -n dumpsys package $PKG 2>/dev/null | awk -F= '/versionName/{print $2; exit}' | tr -d '\r')"
+      local usb_ss; usb_ss=$(quest_usb_ss_stats)
+      [ -n "$usb_ss" ] && echo "usb superspeed: $usb_ss"
     fi
   } > "$OUT/system.txt"
   local z; z="$HOME/Desktop/frame-stream-quest-results-$(date +%Y%m%d-%H%M).zip"
@@ -129,6 +153,16 @@ command -v adb >/dev/null && say "if nothing happens after this line: macOS is a
 quest_ready(){
   command -v adb >/dev/null || return 1
   local st; st=$(adb devices 2>/dev/null | awk 'NR>1 && NF>=2 {print $2}')
+  # macOS IOUSBHost sometimes fails to expose Quest 3 to adb; retry once with the libusb backend.
+  if [ -z "$st" ] && [ "${ADB_LIBUSB:-0}" != 1 ]; then
+    adb kill-server >/dev/null 2>&1 || true
+    local libusb_st; libusb_st=$(ADB_LIBUSB=1 adb devices 2>/dev/null | awk 'NR>1 && NF>=2 {print $2}')
+    if [ -n "$libusb_st" ]; then
+      export ADB_LIBUSB=1
+      say "switched adb to ADB_LIBUSB=1 (the native macOS USB backend did not see the Quest)"
+      st=$libusb_st
+    fi
+  fi
   [ "$(echo "$st" | grep -c .)" -gt 1 ] && die "more than one Android device is connected to adb; unplug all but the Quest"
   case $st in
     device) return 0;;
@@ -141,10 +175,21 @@ if [ "$check" = 1 ]; then quest_ready && ok "Quest connected" || miss "a connect
 elif command -v adb >/dev/null; then
   until quest_ready; do
     say "On the Quest: developer mode on (QUEST.md, step 1), then the USB-C cable from the Quest to this Mac."
+    say "On macOS: set System Settings > Privacy & Security > Allow accessories to connect > Always (or accept Allow)."
     say "Put the headset on: it asks once whether to allow USB debugging from this Mac. Choose Always allow."
     pause "Press Return to look again (or Ctrl-C to stop)."
   done
   ok "Quest connected: $(adb shell -n getprop ro.product.model | tr -d '\r')"
+  ss_stats=$(quest_usb_ss_stats)
+  if [ -n "$ss_stats" ]; then
+    ss_lec=$(echo "$ss_stats" | awk '{for(i=1;i<=NF;i++) if($i~/^link-error-count=/){sub(/^[^=]*=/,"",$i); print $i; exit}}')
+    ss_ef=$(echo "$ss_stats" | awk '{for(i=1;i<=NF;i++) if($i~/^enum-failures=/){sub(/^[^=]*=/,"",$i); print $i; exit}}')
+    if [ "${ss_lec:-0}" -gt 0 ] || [ "${ss_ef:-0}" -gt 5 ]; then
+      say "WARNING: Quest is on a SuperSpeed USB port with link errors ($ss_stats)."
+      say "Marginal 5 Gbps cables or USB-A adapters trigger periodic Apple XHCI resets and stream drops."
+      say "If the stream disconnects, switch to a direct USB-C to USB-C cable (even USB 2.0 480 Mbps works cleanly) or unplug and use Wi-Fi."
+    fi
+  fi
 fi
 
 # ---- 4. the Quest app ------------------------------------------------------------------------------------------
@@ -224,7 +269,7 @@ run_one(){   # run_one stock|frame-stream
                       || say "frame-stream: the same app and scene, with our patched runtime."
   pause "Headset off, cable in. Press Return to start it."
   mkdir -p "$APPDATA"; for f in oxrsys-runtime.log oxrsys-headset.log; do [ -f "$APPDATA/$f" ] && mv "$APPDATA/$f" "$APPDATA/$f.prev"; done
-  for p in 9944 9945 9946 9948; do adb reverse tcp:$p tcp:$p >/dev/null || die "adb reverse failed (cable out?)"; done
+  for p in 9944 9945 9946 9947 9948; do adb reverse tcp:$p tcp:$p >/dev/null || die "adb reverse failed (cable out?)"; done
   # The headset's whole log streams to a scratch file during the run (its buffer is too small to read afterwards);
   # only the app's own lines and the system's frame-rate lines (VrApi) are kept from it.
   adb logcat -c 2>/dev/null || true
