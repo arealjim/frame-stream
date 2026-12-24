@@ -221,7 +221,7 @@ if [ "$headset" = 1 ]; then
   else say "skipped the rest of the headset step: no address yet. Run ./install.sh --headset when you have it."; fi
 fi
 
-# A Quest has no use for steps 6 and 7 (its app plays no game sound; the doctor checks a Frame): quest/quest-test.sh
+# A Quest has no use for steps 6 and 7 (its sound is quest/quest-sound.sh; the doctor checks a Frame): quest/quest-test.sh
 # takes over from here.
 if [ "$quest" = 1 ]; then
   [ "$check" = 1 ] && { echo; echo "   $todo thing(s) missing."; exit "$([ $todo = 0 ] && echo 0 || echo 1)"; }

@@ -8,7 +8,8 @@
 #   1. the Mac side: ./install.sh --quest (Xcode, Homebrew, the patched runtime, Godot)
 #   2. stock OXRSys, unpatched, at the same commit, built next to it in ~/src/oxrsys-stock (the comparison)
 #   3. adb (Android's USB tool, from Homebrew) and the Quest, connected by its USB-C cable
-#   4. the Quest app: OXRSys's own headset app, prebuilt from the same commit (checksum checked), installed over USB
+#   4. the Quest app: OXRSys's own headset app from the same commit plus this repository's patches 0059, 0060 and 0062
+#      (stick clicks, sound), prebuilt (checksum checked), installed over USB; both runs use it
 #   5. two 5-minute runs of the Godot test scene, stock first, then frame-stream, with a few questions after each
 #   6. a zip of the logs and your answers on the Desktop, to send back
 #
@@ -22,8 +23,8 @@ HERE=$(cd "$(dirname "$0")/.." && pwd)
 BASE=b41d892137f2e4ac71ccca6b2ea472e74968d8ce   # OXRSys main when the runtime patches were made (install.sh's BASE)
 FS_SRC=${FRAME_STREAM_OXRSYS:-$HOME/src/oxrsys}
 STOCK_SRC=${QUEST_STOCK_OXRSYS:-$HOME/src/oxrsys-stock}
-APK_URL=https://github.com/arealjim/frame-stream/releases/download/quest-client-b41d892/oxrsys-quest-b41d892.apk
-APK_SHA=2938511aa8d3fb6e847e056df5ca9e13f7e516e5e38265004a1ef0828eecbf38   # oxrsys-quest-b41d892.apk, versionName 1.3.0
+APK_URL=https://github.com/arealjim/frame-stream/releases/download/quest-client-p0062/oxrsys-quest-p0062.apk
+APK_SHA=cbe8f341b5ebed73779abe9256eb69692849d650599875d42c417fa0ca3850c2   # oxrsys-quest-p0062.apk, versionName 1.3.0
 PKG=net.demonixis.oxrsys.android
 ACT=$PKG/com.oculus.NativeActivity
 APPDATA="$HOME/Library/Application Support/OXRSys"
@@ -91,6 +92,7 @@ pack(){
     if command -v adb >/dev/null && [ "$(adb get-state 2>/dev/null)" = device ]; then
       echo "headset: $(adb shell -n getprop ro.product.model | tr -d '\r') / OS $(adb shell -n getprop ro.build.version.incremental | tr -d '\r')"
       echo "quest app: $(adb shell -n dumpsys package $PKG 2>/dev/null | awk -F= '/versionName/{print $2; exit}' | tr -d '\r')"
+      echo "quest app sha256: $(cat "$HOME/Library/Caches/frame-stream/installed.sha" 2>/dev/null || echo unknown)"
       local usb_ss; usb_ss=$(quest_usb_ss_stats)
       [ -n "$usb_ss" ] && echo "usb superspeed: $usb_ss"
     fi
@@ -193,9 +195,9 @@ elif command -v adb >/dev/null; then
 fi
 
 # ---- 4. the Quest app ------------------------------------------------------------------------------------------
-step "4/6 the Quest app (OXRSys's own headset app, built from $BASE)"
+step "4/6 the Quest app (OXRSys's own headset app at ${BASE:0:7}, with our stick-click and sound patches)"
 CACHE="$HOME/Library/Caches/frame-stream"; mkdir -p "$CACHE"
-APK=${QUEST_APK:-$CACHE/oxrsys-quest-b41d892.apk}
+APK=${QUEST_APK:-$CACHE/oxrsys-quest-p0062.apk}
 if [ -z "${QUEST_APK:-}" ]; then
   if [ -f "$APK" ] && [ "$(shasum -a 256 "$APK" | cut -d' ' -f1)" = "$APK_SHA" ]; then ok "app downloaded"
   elif [ "$check" = 1 ]; then miss "the Quest app download"
@@ -324,4 +326,7 @@ esac
 # ---- 6. pack ---------------------------------------------------------------------------------------------------
 step "6/6 the results"
 write_toml frame-stream   # leave the patched runtime set for a Quest, so trying your own app next works
+# ... with sound allowed, for quest/quest-sound.sh. The runs above are without it, so the two stay comparable.
+awk '{print} /^\[streaming\]/{print "headset_audio = true"}' "$FS_RT/oxrsys-runtime.toml" > "$FS_RT/oxrsys-runtime.toml.new" \
+  && mv "$FS_RT/oxrsys-runtime.toml.new" "$FS_RT/oxrsys-runtime.toml"
 pack

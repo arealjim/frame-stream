@@ -1,8 +1,8 @@
 # Trying frame-stream with a Meta Quest 3
 
-frame-stream was built and tuned on a Steam Frame. Nobody has run it with a Quest yet. If you have an **Apple
-Silicon Mac** (any M1 to M5) and a **Meta Quest 3 or 3S**, you can be the first, and you do not need to be a
-developer: one script does the setup and the test, and asks before it changes anything.
+frame-stream was built and tuned on a Steam Frame. One person has run it with a Quest 3 so far (an M4 MacBook Pro, over
+USB and Wi-Fi), so more results help a lot. If you have an **Apple Silicon Mac** (any M1 to M5) and a **Meta Quest 3
+or 3S**, you can try it, and you do not need to be a developer: one script does the setup and the test, and asks before it changes anything.
 
 **What you do:** turn on the Quest's developer mode, install Xcode, then run one command and wear the headset for two
 5-minute sessions. **What you send back:** one zip file the script makes on your Desktop. **Time:** an afternoon the
@@ -71,8 +71,8 @@ the steps it has finished are skipped.
    internet: choose **Open** (the window can hide behind Terminal; until you answer it, the script waits). **Put the headset on**: it asks once whether to allow USB debugging from this computer.
    Tick "Always allow" and choose Allow.
 4. **The Quest app.** It downloads OXRSys's own Quest app (about 3 MB), checks its checksum and installs it on the
-   Quest over the cable. It is the unchanged open-source app from the same OXRSys version, built by us so you do not
-   need Android's developer tools. If you already have an OXRSys app on the Quest, the script asks before replacing
+   Quest over the cable. It is the open-source app from the same OXRSys version with three small patches (thumbstick
+   clicks and sound), built by us so you do not need Android's developer tools. Both runs use it. If you already have an OXRSys app on the Quest, the script asks before replacing
    it.
 5. **Two runs, 5 minutes each.** Stock first, then frame-stream. For each run the script starts the app on the Quest
    and the test scene on the Mac, and waits until they connect. Then it tells you to put the headset on. Look around,
@@ -99,6 +99,22 @@ send it to whoever gave you this page.
 
 The logs contain your Mac's user name (in file paths) and its address on your home network (like 198.51.100.20,
 which is not reachable from the internet). Nothing is sent anywhere by the script: you send the zip.
+
+## Sound in the Quest (optional, after the test)
+
+The test itself is silent. Afterwards you can play the Mac's sound in the Quest. In Terminal, before you start a VR app:
+
+```sh
+quest/quest-sound.sh
+```
+
+It offers to install two small tools (BlackHole, a silent sound output, and sox), switches the Mac's sound to
+BlackHole and sends it to the Quest with the picture. The first time, macOS asks whether Terminal may use the microphone:
+that is how it guards any sound capture, so choose Allow. The Mac's volume sets how loud it is. Leave the window open while
+you play; Ctrl-C stops it and puts your speakers back.
+
+The sound has been checked with a stand-in headset over both links; on a real Quest, this script is untested. If you hear
+nothing, or it crackles, please say so in an issue.
 
 ## If something goes wrong
 
@@ -127,16 +143,16 @@ again. `--minutes 10` makes each run longer.
 
 ## For developers
 
-- The prebuilt Quest app (`APK_URL`) is `clients/android-vr` from OXRSys commit `b41d892` (the commit frame-stream's
-  runtime patches sit on), built with `./gradlew assembleRelease`, unchanged, signed with an Android debug key. sha256
-  `2938511aa8d3fb6e847e056df5ca9e13f7e516e5e38265004a1ef0828eecbf38`.
-- Building `clients/android-vr` from the patched `~/src/oxrsys` checkout (patches `0059`–`0062`) adds Quest Touch Plus
-  thumbstick click (`L3`/`R3`) bindings and a 48 kHz stereo Float32 AAudio headset audio receiver (Wi-Fi UDP and USB
-  ADB TCP on port `9947`). Pass your build via `QUEST_APK=/path/to/app-debug.apk`. To enable headset audio on the Mac
-  runtime, set `headset_audio = true` in `oxrsys-runtime.toml` and send `AudioPacketHeader` + 48 kHz stereo Float32
-  PCM packets to loopback UDP `127.0.0.1:9949` (live negotiation status is exposed in `runtime_status.json` under
-  `streaming_stats.headset_audio`). Nothing in this repository sends those packets yet, so the setting alone makes no
-  sound. Over Wi-Fi the Quest plays only packets from the Mac it is connected to.
+- The prebuilt Quest app (`APK_URL`) is `clients/android-vr` from OXRSys commit `b41d892` with all of `patches/runtime`
+  applied (`0059`, `0060` and `0062` change the app: thumbstick clicks, and a 48 kHz stereo Float32 AAudio receiver on
+  port `9947`, UDP over Wi-Fi and TCP over USB). Built with `./gradlew assembleRelease`, signed with an Android debug
+  key. sha256 `cbe8f341b5ebed73779abe9256eb69692849d650599875d42c417fa0ca3850c2`. To use your own build, set
+  `QUEST_APK=/path/to/app-release.apk` before running the script.
+- Sound: with `headset_audio = true` in `oxrsys-runtime.toml` (the script leaves it on), the runtime takes
+  `AudioPacketHeader` + 48 kHz stereo Float32 PCM packets on loopback UDP `127.0.0.1:9949` and passes them to the
+  Quest. `quest/quest-audio-send.py` makes them from raw samples on stdin; `quest/quest-sound.sh` feeds it the Mac's
+  sound. `runtime_status.json` shows whether the Quest accepted sound (`streaming_stats.headset_audio`). Over Wi-Fi
+  the Quest plays only packets from the Mac it is connected to.
 - The four settings the script changes for a Quest are in the README, under "Other headsets (untested)". The
   script writes them into the runtime's `oxrsys-runtime.toml`; stock runs as OXRSys ships it, at 90 Hz.
 - With the setup done, any OpenXR app can use the patched runtime: start it with
