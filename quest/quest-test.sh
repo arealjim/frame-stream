@@ -175,7 +175,7 @@ if [ "$check" = 1 ]; then quest_ready && ok "Quest connected" || miss "a connect
 elif command -v adb >/dev/null; then
   until quest_ready; do
     say "On the Quest: developer mode on (QUEST.md, step 1), then the USB-C cable from the Quest to this Mac."
-    say "On macOS: set System Settings > Privacy & Security > Allow accessories to connect > Always (or accept Allow)."
+    say "If macOS asks whether to allow the accessory, choose Allow. If it never asks: System Settings > Privacy & Security > Allow accessories to connect > Automatically When Unlocked."
     say "Put the headset on: it asks once whether to allow USB debugging from this Mac. Choose Always allow."
     pause "Press Return to look again (or Ctrl-C to stop)."
   done

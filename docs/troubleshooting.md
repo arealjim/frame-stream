@@ -84,8 +84,10 @@ Three macOS-specific USB issues seen on Apple Silicon (M4 MacBook Pro + Meta Que
 1. **`adb` aborts with `libc++abi: terminating ... mutex lock failed` (`platform-tools` 37.0.1).** Android's `adb`
    mDNS thread crashes on macOS when probing certain LAN devices. Run with `ADB_MDNS=0` (`quest/quest-test.sh` sets
    this by default).
-2. **`adb devices` shows nothing even though the Quest is plugged in and unlocked.** Set **System Settings → Privacy &
-   Security → Allow accessories to connect → Always**, and try `ADB_LIBUSB=1 adb devices` after `adb kill-server`:
+2. **`adb devices` shows nothing even though the Quest is plugged in and unlocked.** Unlock the Mac, plug
+   the cable in again and answer **Allow** if macOS asks. If it never asks, set **System Settings → Privacy & Security →
+   Allow accessories to connect** to **Automatically When Unlocked** (**Always** also lets any USB device connect while
+   the Mac is locked, so set it back afterwards). Then try `ADB_LIBUSB=1 adb devices` after `adb kill-server`:
    macOS's native `IOUSBHost` backend sometimes misses Quest 3 where `libusb` finds it immediately (`quest/quest-test.sh`
    falls back to `ADB_LIBUSB=1` automatically).
 3. **USB drops every 30–90 s (or Wi-Fi stutters while the cable is left plugged in).** Marginal 5 Gbps Link cables and
