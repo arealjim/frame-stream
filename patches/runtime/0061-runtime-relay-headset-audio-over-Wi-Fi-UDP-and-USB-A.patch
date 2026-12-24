@@ -1,0 +1,359 @@
+From a6c71445332b4fd6721596123bd6ccfd546cbb02 Mon Sep 17 00:00:00 2001
+From: Icarus <icarus@dforge.ca>
+Date: Wed, 23 Dec 2026 04:45:29 -0700
+Subject: [PATCH] runtime: relay headset audio over Wi-Fi UDP and USB ADB TCP
+
+Config already exposes headset_audio (default false), Protocol.h defines SERVER_FEATURE_HEADSET_AUDIO, CLIENT_CAPABILITY_AUDIO_OUTPUT, AUDIO_PORT (9947), AudioPacketHeader, and TcpRecordType::Audio / TcpAudioHeader, and RuntimeStatus already serializes streaming_stats.headset_audio, but StreamingServer left headset audio unadvertised and always reported false.
+
+When headset_audio = true:
+- advertise SERVER_FEATURE_HEADSET_AUDIO in ServerAnnounce;
+- track CLIENT_CAPABILITY_AUDIO_OUTPUT on Wi-Fi and USB ADB ClientConnect and report live streaming_stats.headset_audio;
+- listen on loopback UDP 127.0.0.1:9949 for local AudioPacketHeader + stereo Float32 PCM packets and relay them to the connected headset on AUDIO_PORT (9947) over Wi-Fi UDP or USB ADB TCP.
+
+When headset_audio = false (the default), no extra sockets or threads are opened, leaving existing behavior unchanged.
+---
+ runtime/src/StreamingServer.cpp | 182 +++++++++++++++++++++++++++++++-
+ runtime/src/StreamingServer.h   |  10 ++
+ 2 files changed, 188 insertions(+), 4 deletions(-)
+
+diff --git a/runtime/src/StreamingServer.cpp b/runtime/src/StreamingServer.cpp
+index 3016ce1..6780b6b 100644
+--- a/runtime/src/StreamingServer.cpp
++++ b/runtime/src/StreamingServer.cpp
+@@ -666,6 +666,7 @@ bool StreamingServer::Start(uint32_t renderWidth, uint32_t renderHeight, uint32_
+     clientSupportsStreamReconfigure_.store(false);
+     clientSupportsMixedRealityPassthrough_.store(false);
+     clientSupportsSpatialEntity_.store(false);
++    clientSupportsAudioOutput_.store(false);
+     clientSupportsPacingLock_.store(false);
+     activeVideoCodec_.store(oxr::protocol::VideoCodec::H265);
+     {
+@@ -836,6 +837,39 @@ bool StreamingServer::Start(uint32_t renderWidth, uint32_t renderHeight, uint32_
+     videoSendThread_ = std::thread(&StreamingServer::VideoSendThread, this);
+     encodeThread_ = std::thread(&StreamingServer::EncodeThread, this);
+ 
++    if (config.headsetAudio)
++    {
++        audioIngressSocket_ = oxrsys::runtime_socket::Create(AF_INET, SOCK_DGRAM, 0);
++        audioUdpSocket_ = oxrsys::runtime_socket::Create(AF_INET, SOCK_DGRAM, 0);
++        if (oxrsys::runtime_socket::IsValid(audioIngressSocket_) &&
++            oxrsys::runtime_socket::IsValid(audioUdpSocket_))
++        {
++            oxrsys::runtime_socket::SetReuseAddress(audioIngressSocket_);
++            oxrsys::runtime_socket::SetReceiveTimeout(audioIngressSocket_, 0, 200000);
++            sockaddr_in ingressAddr = {};
++            ingressAddr.sin_family = AF_INET;
++            ingressAddr.sin_port = htons(kAudioLocalIngressPort);
++            ingressAddr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
++            if (bind(audioIngressSocket_, (sockaddr*)&ingressAddr, sizeof(ingressAddr)) == 0)
++            {
++                audioRelayThread_ = std::thread(&StreamingServer::AudioRelayThread, this);
++                spdlog::info("StreamingServer: headset audio ingress listening on 127.0.0.1:{} -> headset port {}",
++                             kAudioLocalIngressPort, oxr::protocol::AUDIO_PORT);
++            }
++            else
++            {
++                spdlog::warn("StreamingServer: failed to bind local audio ingress 127.0.0.1:{}", kAudioLocalIngressPort);
++                oxrsys::runtime_socket::Close(audioIngressSocket_);
++                oxrsys::runtime_socket::Close(audioUdpSocket_);
++            }
++        }
++        else
++        {
++            oxrsys::runtime_socket::Close(audioIngressSocket_);
++            oxrsys::runtime_socket::Close(audioUdpSocket_);
++        }
++    }
++
+     std::string ip = GetLocalIpAddress();
+     spdlog::info("StreamingServer: Started transport={} wifi={} usb_adb={} on {} ({}x{} @ {}Hz)",
+                   config.streamingTransport, wifiEnabled_, usbAdbEnabled_,
+@@ -900,6 +934,10 @@ bool StreamingServer::Stop(std::chrono::nanoseconds timeout)
+     JoinWorkerThread(tcpVideoThread_, "USB video");
+     JoinWorkerThread(tcpTrackingThread_, "USB tracking");
+     JoinWorkerThread(tcpSpatialThread_, "USB spatial");
++    JoinWorkerThread(tcpAudioThread_, "USB audio");
++    JoinWorkerThread(audioRelayThread_, "audio relay");
++    oxrsys::runtime_socket::Close(audioIngressSocket_);
++    oxrsys::runtime_socket::Close(audioUdpSocket_);
+     frameQueue_.Clear();
+     ClearVideoSendQueue();
+ 
+@@ -1023,8 +1061,11 @@ oxr::protocol::ServerAnnounce StreamingServer::BuildServerAnnounce(
+     // fail-closed until a valid app depth layer, headset depth, or scene mesh
+     // source is connected to the compositor path.
+     // Spatial flags remain fail-closed until a real backend is attached.
+-    // Headset audio is part of the wire protocol, but the stream is advertised
+-    // only once an actual capture/playback path is attached.
++    // Headset audio streams over AUDIO_PORT when headset_audio = true and client advertises AUDIO_OUTPUT.
++    if (config.headsetAudio)
++    {
++        announce.serverFeatures |= oxr::protocol::SERVER_FEATURE_HEADSET_AUDIO;
++    }
+ 
+     announce.audioPort = oxr::protocol::AUDIO_PORT;
+     announce.foveatedEncodingPreset = foveationPreset;
+@@ -1125,10 +1166,15 @@ void StreamingServer::ControlThread()
+ 
+ bool StreamingServer::StartUsbTcpListeners()
+ {
++    const bool headsetAudioEnabled = Config::Get().GetValues().headsetAudio;
+     tcpControlListenSocket_ = CreateLoopbackListener(oxr::protocol::CONTROL_PORT);
+     tcpVideoListenSocket_ = CreateLoopbackListener(oxr::protocol::VIDEO_PORT);
+     tcpTrackingListenSocket_ = CreateLoopbackListener(oxr::protocol::TRACKING_PORT);
+     tcpSpatialListenSocket_ = CreateLoopbackListener(oxr::protocol::SPATIAL_PORT);
++    if (headsetAudioEnabled)
++    {
++        tcpAudioListenSocket_ = CreateLoopbackListener(oxr::protocol::AUDIO_PORT);
++    }
+     const bool spatialBackendAttached = false;
+     if (!oxrsys::streaming_transport::UsbAdbTcpListenersReady(
+             oxrsys::runtime_socket::IsValid(tcpControlListenSocket_),
+@@ -1153,10 +1199,23 @@ bool StreamingServer::StartUsbTcpListeners()
+         spdlog::warn("StreamingServer: optional USB ADB spatial listener on localhost port {} unavailable; continuing without spatial channel",
+                      oxr::protocol::SPATIAL_PORT);
+     }
+-    spdlog::info("StreamingServer: USB ADB TCP listeners active on localhost ports {}/{}/{}{}",
++    if (headsetAudioEnabled)
++    {
++        if (oxrsys::runtime_socket::IsValid(tcpAudioListenSocket_))
++        {
++            tcpAudioThread_ = std::thread(&StreamingServer::TcpAudioThread, this);
++        }
++        else
++        {
++            spdlog::warn("StreamingServer: optional USB ADB audio listener on localhost port {} unavailable",
++                         oxr::protocol::AUDIO_PORT);
++        }
++    }
++    spdlog::info("StreamingServer: USB ADB TCP listeners active on localhost ports {}/{}/{}{}{}",
+                   oxr::protocol::CONTROL_PORT,
+                   oxr::protocol::VIDEO_PORT,
+                   oxr::protocol::TRACKING_PORT,
++                  oxrsys::runtime_socket::IsValid(tcpAudioListenSocket_) ? "/9947" : "",
+                   oxrsys::runtime_socket::IsValid(tcpSpatialListenSocket_) ? "/9948" : "");
+     return true;
+ }
+@@ -1218,10 +1277,12 @@ void StreamingServer::StopUsbTcpSockets()
+         &tcpVideoListenSocket_,
+         &tcpTrackingListenSocket_,
+         &tcpSpatialListenSocket_,
++        &tcpAudioListenSocket_,
+         &tcpControlClientSocket_,
+         &tcpVideoClientSocket_,
+         &tcpTrackingClientSocket_,
+         &tcpSpatialClientSocket_,
++        &tcpAudioClientSocket_,
+     };
+     for (SocketHandle* socketPtr : sockets)
+     {
+@@ -1350,6 +1411,113 @@ void StreamingServer::TcpVideoThread()
+     spdlog::info("StreamingServer: USB ADB video thread ended");
+ }
+ 
++void StreamingServer::TcpAudioThread()
++{
++    while (running_.load() && usbAdbEnabled_)
++    {
++        SocketHandle clientSocket = AcceptWithTimeout(tcpAudioListenSocket_);
++        if (!oxrsys::runtime_socket::IsValid(clientSocket))
++        {
++            continue;
++        }
++        {
++            std::lock_guard<std::mutex> lock(tcpSocketMutex_);
++            if (oxrsys::runtime_socket::IsValid(tcpAudioClientSocket_))
++            {
++                CloseTcpSocket(tcpAudioClientSocket_);
++            }
++            tcpAudioClientSocket_ = clientSocket;
++        }
++        spdlog::info("StreamingServer: USB ADB audio client connected");
++    }
++    spdlog::info("StreamingServer: USB ADB audio thread ended");
++}
++
++void StreamingServer::AudioRelayThread()
++{
++    std::vector<uint8_t> buf(4096);
++    while (running_.load())
++    {
++        sockaddr_in src = {};
++        oxrsys::runtime_socket::SocketLength srcLen = sizeof(src);
++        int received = oxrsys::runtime_socket::ReceiveFrom(
++            audioIngressSocket_, buf.data(), buf.size(), 0, (sockaddr*)&src, &srcLen);
++        if (received < static_cast<int>(sizeof(oxr::protocol::AudioPacketHeader)))
++        {
++            continue;
++        }
++        if (state_.load() != State::Connected || !clientSupportsAudioOutput_.load())
++        {
++            continue;
++        }
++        if (!Config::Get().GetValues().headsetAudio)
++        {
++            continue;
++        }
++
++        if (clientUsesUsbAdb_.load())
++        {
++            SocketHandle audioSock = oxrsys::runtime_socket::InvalidSocket;
++            {
++                std::lock_guard<std::mutex> lock(tcpSocketMutex_);
++                audioSock = tcpAudioClientSocket_;
++            }
++            if (!oxrsys::runtime_socket::IsValid(audioSock))
++            {
++                continue;
++            }
++            oxr::protocol::AudioPacketHeader udpHdr = {};
++            memcpy(&udpHdr, buf.data(), sizeof(udpHdr));
++            const size_t pcmBytes = static_cast<size_t>(received) - sizeof(oxr::protocol::AudioPacketHeader);
++            if (udpHdr.payloadSize == 0 || udpHdr.payloadSize > pcmBytes)
++            {
++                continue;
++            }
++            oxr::protocol::TcpAudioHeader tcpHdr = {};
++            tcpHdr.presentationTimeNs = udpHdr.presentationTimeNs;
++            tcpHdr.frameCount = udpHdr.frameCount;
++            tcpHdr.payloadSize = udpHdr.payloadSize;
++            tcpHdr.sampleRateHz = udpHdr.sampleRateHz;
++            tcpHdr.channels = udpHdr.channels;
++            tcpHdr.format = udpHdr.format;
++            if (!SendTcpRecordParts(audioSock, oxr::protocol::TcpRecordType::Audio,
++                                    &tcpHdr, sizeof(tcpHdr),
++                                    buf.data() + sizeof(oxr::protocol::AudioPacketHeader),
++                                    udpHdr.payloadSize))
++            {
++                std::lock_guard<std::mutex> lock(tcpSocketMutex_);
++                if (tcpAudioClientSocket_ == audioSock)
++                {
++                    CloseTcpSocket(tcpAudioClientSocket_);
++                }
++            }
++        }
++        else
++        {
++            std::string destIp;
++            {
++                std::lock_guard<std::mutex> lock(clientMutex_);
++                destIp = clientIp_;
++            }
++            if (destIp.empty())
++            {
++                continue;
++            }
++            sockaddr_in destAddr = {};
++            destAddr.sin_family = AF_INET;
++            destAddr.sin_port = htons(oxr::protocol::AUDIO_PORT);
++            if (inet_pton(AF_INET, destIp.c_str(), &destAddr.sin_addr) != 1)
++            {
++                continue;
++            }
++            oxrsys::runtime_socket::SendTo(
++                audioUdpSocket_, buf.data(), static_cast<size_t>(received),
++                kBestEffortSendFlags, (sockaddr*)&destAddr, sizeof(destAddr));
++        }
++    }
++    spdlog::info("StreamingServer: Audio relay thread ended");
++}
++
+ void StreamingServer::TcpTrackingThread()
+ {
+     while (running_.load() && usbAdbEnabled_)
+@@ -1730,7 +1898,7 @@ void StreamingServer::EncodeThread()
+                         stats.passthroughEnabled && stats.passthroughSupported;
+                     stats.occlusionMode = config->occlusionMode;
+                     stats.spatialEnabled = config->spatialEnabled;
+-                    stats.headsetAudio = false;
++                    stats.headsetAudio = config->headsetAudio && server->clientSupportsAudioOutput_.load();
+                     stats.serverPipelineLatencyMs = server->serverPipelineLatencyMs_.load();
+                     stats.clientPipelineLatencyMs = server->clientPipelineLatencyMs_.load();
+                     stats.clientReceiveToSubmitMs = server->clientReceiveToSubmitMs_.load();
+@@ -1897,6 +2065,8 @@ void StreamingServer::HandleClientConnect(const oxr::protocol::ClientConnect& cl
+     clientSupportsMixedRealityPassthrough_.store(clientSupportsPassthrough);
+     clientSupportsSpatialEntity_.store(
+         HasClientCapability(clientConnect, oxr::protocol::CLIENT_CAPABILITY_SPATIAL_ENTITY));
++    clientSupportsAudioOutput_.store(
++        HasClientCapability(clientConnect, oxr::protocol::CLIENT_CAPABILITY_AUDIO_OUTPUT));
+     if (Config::Get().GetValues().passthroughEnabled && !clientSupportsPassthrough)
+     {
+         spdlog::warn("StreamingServer: client '{}' did not advertise passthrough support; app alpha/source-alpha frames will be streamed without headset passthrough",
+@@ -2168,6 +2338,8 @@ void StreamingServer::HandleUsbClientConnect(const oxr::protocol::ClientConnect&
+     clientSupportsMixedRealityPassthrough_.store(clientSupportsPassthrough);
+     clientSupportsSpatialEntity_.store(
+         HasClientCapability(clientConnect, oxr::protocol::CLIENT_CAPABILITY_SPATIAL_ENTITY));
++    clientSupportsAudioOutput_.store(
++        HasClientCapability(clientConnect, oxr::protocol::CLIENT_CAPABILITY_AUDIO_OUTPUT));
+     if (Config::Get().GetValues().passthroughEnabled && !clientSupportsPassthrough)
+     {
+         spdlog::warn("StreamingServer: USB client '{}' did not advertise passthrough support; app alpha/source-alpha frames will be streamed without headset passthrough",
+@@ -2418,6 +2590,7 @@ void StreamingServer::HandleClientDisconnect()
+         CloseTcpSocket(tcpVideoClientSocket_);
+         CloseTcpSocket(tcpTrackingClientSocket_);
+         CloseTcpSocket(tcpSpatialClientSocket_);
++        CloseTcpSocket(tcpAudioClientSocket_);
+     }
+ 
+     {
+@@ -2451,6 +2624,7 @@ void StreamingServer::HandleClientDisconnect()
+     clientSupportsStreamReconfigure_.store(false);
+     clientSupportsMixedRealityPassthrough_.store(false);
+     clientSupportsSpatialEntity_.store(false);
++    clientSupportsAudioOutput_.store(false);
+     clientSupportsPacingLock_.store(false);
+     activeVideoCodec_.store(oxr::protocol::VideoCodec::H265);
+     {
+diff --git a/runtime/src/StreamingServer.h b/runtime/src/StreamingServer.h
+index bc886f2..fc29fac 100644
+--- a/runtime/src/StreamingServer.h
++++ b/runtime/src/StreamingServer.h
+@@ -195,6 +195,8 @@ class StreamingServer
+     void TcpVideoThread();
+     void TcpTrackingThread();
+     void TcpSpatialThread();
++    void TcpAudioThread();
++    void AudioRelayThread();
+     std::string GetLocalIpAddress() const;
+     oxr::protocol::ServerAnnounce BuildServerAnnounce(bool reliableControlTransport) const;
+     void ReleaseStreamingFrame(StreamingFrame& frame);
+@@ -257,6 +259,7 @@ class StreamingServer
+     std::atomic_bool clientSupportsStreamReconfigure_{false};
+     std::atomic_bool clientSupportsMixedRealityPassthrough_{false};
+     std::atomic_bool clientSupportsSpatialEntity_{false};
++    std::atomic_bool clientSupportsAudioOutput_{false};
+     std::atomic_bool clientSupportsPacingLock_{false};
+     std::atomic_bool clientSupportsDepthGrid_{false};
+     // Depth grid telemetry, logged once a second by the encode thread.
+@@ -332,14 +335,19 @@ class StreamingServer
+     SocketHandle broadcastSocket_ = oxrsys::runtime_socket::InvalidSocket;
+     SocketHandle controlSocket_ = oxrsys::runtime_socket::InvalidSocket;
+     SocketHandle videoSocket_ = oxrsys::runtime_socket::InvalidSocket;
++    SocketHandle audioIngressSocket_ = oxrsys::runtime_socket::InvalidSocket;
++    SocketHandle audioUdpSocket_ = oxrsys::runtime_socket::InvalidSocket;
+     SocketHandle tcpControlListenSocket_ = oxrsys::runtime_socket::InvalidSocket;
+     SocketHandle tcpVideoListenSocket_ = oxrsys::runtime_socket::InvalidSocket;
+     SocketHandle tcpTrackingListenSocket_ = oxrsys::runtime_socket::InvalidSocket;
+     SocketHandle tcpSpatialListenSocket_ = oxrsys::runtime_socket::InvalidSocket;
++    SocketHandle tcpAudioListenSocket_ = oxrsys::runtime_socket::InvalidSocket;
+     SocketHandle tcpControlClientSocket_ = oxrsys::runtime_socket::InvalidSocket;
+     SocketHandle tcpVideoClientSocket_ = oxrsys::runtime_socket::InvalidSocket;
+     SocketHandle tcpTrackingClientSocket_ = oxrsys::runtime_socket::InvalidSocket;
+     SocketHandle tcpSpatialClientSocket_ = oxrsys::runtime_socket::InvalidSocket;
++    SocketHandle tcpAudioClientSocket_ = oxrsys::runtime_socket::InvalidSocket;
++    static constexpr uint16_t kAudioLocalIngressPort = 9949;
+     std::mutex tcpSocketMutex_;
+     std::mutex disconnectMutex_;
+     std::mutex stopMutex_;
+@@ -365,6 +373,8 @@ class StreamingServer
+     std::thread tcpVideoThread_;
+     std::thread tcpTrackingThread_;
+     std::thread tcpSpatialThread_;
++    std::thread tcpAudioThread_;
++    std::thread audioRelayThread_;
+     std::atomic<bool> running_{false};
+     StreamingFrameQueue frameQueue_;
+     std::shared_ptr<PacketDispatchState> packetDispatchState_;
+-- 
+2.56.0
+

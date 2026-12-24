@@ -1,0 +1,97 @@
+From 1be53c76ec8fd874fa65fb53224ddc979a93f967 Mon Sep 17 00:00:00 2001
+From: Icarus <icarus@dforge.ca>
+Date: Wed, 23 Dec 2026 04:45:29 -0700
+Subject: [PATCH] android-vr: bind thumbstick click actions for Quest
+ controllers
+
+The Quest client created and polled the thumbstick vector2f action, but never bound /user/hand/{left,right}/input/thumbstick/click, so BUTTON_LEFT_THUMBSTICK and BUTTON_RIGHT_THUMBSTICK in TrackingPacket were always zero and OpenXR apps never saw L3/R3 clicks on Quest controllers.
+
+Add thumbstickClickAction_, include left and right thumbstick click in both controller binding tables, and populate BUTTON_LEFT_THUMBSTICK and BUTTON_RIGHT_THUMBSTICK in BuildTrackingPacket().
+---
+ clients/android-vr/app/src/main/cpp/XrApp.cpp | 22 ++++++++++++++++++-
+ clients/android-vr/app/src/main/cpp/XrApp.h   |  1 +
+ 2 files changed, 22 insertions(+), 1 deletion(-)
+
+diff --git a/clients/android-vr/app/src/main/cpp/XrApp.cpp b/clients/android-vr/app/src/main/cpp/XrApp.cpp
+index 4b317da..1d1280f 100644
+--- a/clients/android-vr/app/src/main/cpp/XrApp.cpp
++++ b/clients/android-vr/app/src/main/cpp/XrApp.cpp
+@@ -1736,6 +1736,12 @@ bool XrApp::SetupActions()
+     strncpy(actionInfo.localizedActionName, "Thumbstick", XR_MAX_LOCALIZED_ACTION_NAME_SIZE);
+     XR_CHECK(xrCreateAction(actionSet_, &actionInfo, &thumbstickAction_), "xrCreateAction(thumbstick)");
+ 
++    // Thumbstick click action (boolean, both hands)
++    actionInfo.actionType = XR_ACTION_TYPE_BOOLEAN_INPUT;
++    strncpy(actionInfo.actionName, "thumbstick_click", XR_MAX_ACTION_NAME_SIZE);
++    strncpy(actionInfo.localizedActionName, "Thumbstick Click", XR_MAX_LOCALIZED_ACTION_NAME_SIZE);
++    XR_CHECK(xrCreateAction(actionSet_, &actionInfo, &thumbstickClickAction_), "xrCreateAction(thumbstick_click)");
++
+     // A/X button (boolean, both hands)
+     actionInfo.actionType = XR_ACTION_TYPE_BOOLEAN_INPUT;
+     strncpy(actionInfo.actionName, "a_button", XR_MAX_ACTION_NAME_SIZE);
+@@ -1754,7 +1760,7 @@ bool XrApp::SetupActions()
+     strncpy(actionInfo.localizedActionName, "Menu", XR_MAX_LOCALIZED_ACTION_NAME_SIZE);
+     XR_CHECK(xrCreateAction(actionSet_, &actionInfo, &menuAction_), "xrCreateAction(menu)");
+ 
+-    XrPath bindingPaths[15];
++    XrPath bindingPaths[17];
+     xrStringToPath(instance_, "/user/hand/left/input/grip/pose", &bindingPaths[0]);
+     xrStringToPath(instance_, "/user/hand/right/input/grip/pose", &bindingPaths[1]);
+     xrStringToPath(instance_, "/user/hand/left/input/aim/pose", &bindingPaths[2]);
+@@ -1770,6 +1776,8 @@ bool XrApp::SetupActions()
+     xrStringToPath(instance_, "/user/hand/left/input/y/click", &bindingPaths[12]);
+     xrStringToPath(instance_, "/user/hand/right/input/b/click", &bindingPaths[13]);
+     xrStringToPath(instance_, "/user/hand/left/input/menu/click", &bindingPaths[14]);
++    xrStringToPath(instance_, "/user/hand/left/input/thumbstick/click", &bindingPaths[15]);
++    xrStringToPath(instance_, "/user/hand/right/input/thumbstick/click", &bindingPaths[16]);
+ 
+     XrActionSuggestedBinding bindingsWithAim[] = {
+         {gripPoseAction_, bindingPaths[0]},
+@@ -1787,6 +1795,8 @@ bool XrApp::SetupActions()
+         {bButtonAction_, bindingPaths[12]},
+         {bButtonAction_, bindingPaths[13]},
+         {menuAction_, bindingPaths[14]},
++        {thumbstickClickAction_, bindingPaths[15]},
++        {thumbstickClickAction_, bindingPaths[16]},
+     };
+     XrActionSuggestedBinding bindingsWithoutAim[] = {
+         {gripPoseAction_, bindingPaths[0]},
+@@ -1802,6 +1812,8 @@ bool XrApp::SetupActions()
+         {bButtonAction_, bindingPaths[12]},
+         {bButtonAction_, bindingPaths[13]},
+         {menuAction_, bindingPaths[14]},
++        {thumbstickClickAction_, bindingPaths[15]},
++        {thumbstickClickAction_, bindingPaths[16]},
+     };
+ 
+     const char* controllerProfiles[] = {
+@@ -5199,6 +5211,14 @@ protocol::TrackingPacket XrApp::BuildTrackingPacket(XrTime predictedDisplayTime)
+     {
+         buttons |= protocol::BUTTON_MENU;
+     }
++    if (readBooleanAction(thumbstickClickAction_, handPaths_[0]))
++    {
++        buttons |= protocol::BUTTON_LEFT_THUMBSTICK;
++    }
++    if (readBooleanAction(thumbstickClickAction_, handPaths_[1]))
++    {
++        buttons |= protocol::BUTTON_RIGHT_THUMBSTICK;
++    }
+     packet.buttonState = buttons;
+ 
+     // Debug: log position periodically to verify 6DOF tracking
+diff --git a/clients/android-vr/app/src/main/cpp/XrApp.h b/clients/android-vr/app/src/main/cpp/XrApp.h
+index 999839c..0510e61 100644
+--- a/clients/android-vr/app/src/main/cpp/XrApp.h
++++ b/clients/android-vr/app/src/main/cpp/XrApp.h
+@@ -194,6 +194,7 @@ class XrApp
+     XrAction triggerAction_ = XR_NULL_HANDLE;
+     XrAction gripAction_ = XR_NULL_HANDLE;
+     XrAction thumbstickAction_ = XR_NULL_HANDLE;
++    XrAction thumbstickClickAction_ = XR_NULL_HANDLE;
+     XrAction aButtonAction_ = XR_NULL_HANDLE;
+     XrAction bButtonAction_ = XR_NULL_HANDLE;
+     XrAction menuAction_ = XR_NULL_HANDLE;
+-- 
+2.56.0
+

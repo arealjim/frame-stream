@@ -105,7 +105,9 @@ which is not reachable from the internet). Nothing is sent anywhere by the scrip
 | What you see | What to do |
 |---|---|
 | It stops after "if nothing happens after this line" | macOS is asking whether to open `adb`: find that window (try Cmd-Tab, or move Terminal aside) and choose Open. |
-| "no headset on adb yet" | Developer mode on (step 1), Quest restarted, cable in. Try another cable: some are charge-only. |
+| "no headset on adb yet" | Developer mode on (step 1), Quest restarted, cable in. Unlock the Mac, plug the cable in again and answer **Allow** if macOS asks about the accessory. If it never asks, set **System Settings → Privacy & Security → Allow accessories to connect** to **Automatically When Unlocked**. (**Always** works too, but it also lets any USB device connect while the Mac is locked: set it back afterwards.) `quest-test.sh` automatically retries with `ADB_LIBUSB=1` if macOS's native USB backend misses the headset. Try another cable: some are charge-only. |
+| `adb` crashes with `libc++abi` / `mutex lock failed` | Android `platform-tools` 37.0.1 on macOS can abort inside its mDNS thread. `quest-test.sh` exports `ADB_MDNS=0`; set `ADB_MDNS=0` if you run `adb` by hand. |
+| Periodic disconnects or stalls on USB (or while plugged in on Wi-Fi) | Marginal 5 Gbps cables and USB-C-to-USB-A adapters accumulate SuperSpeed `link-error-count` errors on Apple Silicon (`AppleUSB30XHCIARMPort`), forcing periodic XHCI port resets (`dwc3` abnormal reset and `msm_drm` mode rescans on the Quest — which also hitch Wi-Fi if the cable stays plugged in). Use a direct USB-C to USB-C cable (a short USB 2.0 480 Mbps cable carries 50 Mbps streams with zero SuperSpeed link errors), or unplug the cable completely when streaming over Wi-Fi. |
 | "has not allowed it yet" | Put the headset on and accept "Allow USB debugging". If you missed it, unplug and plug the cable back in. |
 | "no connection after 90 s" | The run ends and keeps its logs. The headset may have been asleep: put it on during the wait next time. Run again with `quest/quest-test.sh --only stock` or `--only frame-stream`. |
 | A black or frozen picture in one run | That is a result: answer the questions as it was and carry on. |
@@ -125,14 +127,20 @@ again. `--minutes 10` makes each run longer.
 
 ## For developers
 
-- The Quest app is `clients/android-vr` from OXRSys commit `b41d892` (the commit frame-stream's runtime patches sit on),
-  built with `./gradlew assembleRelease`, unchanged, signed with an Android debug key. sha256
-  `2938511aa8d3fb6e847e056df5ca9e13f7e516e5e38265004a1ef0828eecbf38`. To use your own build of it, set
-  `QUEST_APK=/path/to/app-release.apk` before running the script.
+- The prebuilt Quest app (`APK_URL`) is `clients/android-vr` from OXRSys commit `b41d892` (the commit frame-stream's
+  runtime patches sit on), built with `./gradlew assembleRelease`, unchanged, signed with an Android debug key. sha256
+  `2938511aa8d3fb6e847e056df5ca9e13f7e516e5e38265004a1ef0828eecbf38`.
+- Building `clients/android-vr` from the patched `~/src/oxrsys` checkout (patches `0059`–`0062`) adds Quest Touch Plus
+  thumbstick click (`L3`/`R3`) bindings and a 48 kHz stereo Float32 AAudio headset audio receiver (Wi-Fi UDP and USB
+  ADB TCP on port `9947`). Pass your build via `QUEST_APK=/path/to/app-debug.apk`. To enable headset audio on the Mac
+  runtime, set `headset_audio = true` in `oxrsys-runtime.toml` and send `AudioPacketHeader` + 48 kHz stereo Float32
+  PCM packets to loopback UDP `127.0.0.1:9949` (live negotiation status is exposed in `runtime_status.json` under
+  `streaming_stats.headset_audio`). Nothing in this repository sends those packets yet, so the setting alone makes no
+  sound. Over Wi-Fi the Quest plays only packets from the Mac it is connected to.
 - The four settings the script changes for a Quest are in the README, under "Other headsets (untested)". The
   script writes them into the runtime's `oxrsys-runtime.toml`; stock runs as OXRSys ships it, at 90 Hz.
 - With the setup done, any OpenXR app can use the patched runtime: start it with
   `XR_RUNTIME_JSON=~/src/oxrsys/build/macos-arm64/runtime/oxrsys-runtime.json`, after
-  `adb reverse tcp:9944 tcp:9944` (and 9945, 9946, 9948) and the OXRSys app opened on the Quest. Over Wi-Fi the
+  `adb reverse tcp:9944 tcp:9944` (and 9945, 9946, 9947, 9948) and the OXRSys app opened on the Quest. Over Wi-Fi the
   Quest app finds the Mac by itself when the cable is out.
 - `bin/frame-stream` and the rest of the README are Steam Frame tools and do not drive a Quest.

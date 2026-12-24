@@ -77,6 +77,31 @@ appears. Unlock the Mac, unplug the cable and plug it in again, and answer **All
 Privacy & Security > Allow accessories to connect). The tether then comes up in a few seconds; `ifconfig` shows it as
 an `en` interface with a `10.86.200.x` address (ours; set `FRAME_STREAM_USB_NET` if yours differs).
 
+## Quest 3 USB drops, ADB crashes, or hitches on Apple Silicon
+
+Three macOS-specific USB issues seen on Apple Silicon (M4 MacBook Pro + Meta Quest 3):
+
+1. **`adb` aborts with `libc++abi: terminating ... mutex lock failed` (`platform-tools` 37.0.1).** Android's `adb`
+   mDNS thread crashes on macOS when probing certain LAN devices. Run with `ADB_MDNS=0` (`quest/quest-test.sh` sets
+   this by default).
+2. **`adb devices` shows nothing even though the Quest is plugged in and unlocked.** Unlock the Mac, plug
+   the cable in again and answer **Allow** if macOS asks. If it never asks, set **System Settings → Privacy & Security →
+   Allow accessories to connect** to **Automatically When Unlocked** (**Always** also lets any USB device connect while
+   the Mac is locked, so set it back afterwards). Then try `ADB_LIBUSB=1 adb devices` after `adb kill-server`:
+   macOS's native `IOUSBHost` backend sometimes misses Quest 3 where `libusb` finds it immediately (`quest/quest-test.sh`
+   falls back to `ADB_LIBUSB=1` automatically).
+3. **USB drops every 30–90 s (or Wi-Fi stutters while the cable is left plugged in).** Marginal 5 Gbps Link cables and
+   USB-C-to-USB-A adapters accumulate SuperSpeed link errors on Apple Silicon's XHCI controller until macOS terminates
+   and re-enumerates the port (on the Quest: `dwc3` abnormal USB reset followed by `msm_drm` display-mode rescans,
+   which stall frames even over Wi-Fi if the cable stays attached). Check with:
+
+   ```sh
+   ioreg -r -c AppleUSB30XHCIARMPort -l | grep -E 'usb-drd|link-error-count|kPortStatEnumerationFailureCount'
+   ```
+
+   Switch to a direct USB-C to USB-C cable without a USB-A adapter (a short USB 2.0 480 Mbps cable easily carries
+   50 Mbps streams with zero SuperSpeed link errors), or unplug the cable completely when streaming over Wi-Fi.
+
 ## Two links: the hotspot for the Mac, the house Wi-Fi for the headset
 
 The headset can host a Wi-Fi hotspot and stay on your house Wi-Fi at the same time, on one radio. Put the Mac on

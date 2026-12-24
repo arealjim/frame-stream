@@ -1,0 +1,105 @@
+From e5781eab6a92d73643277216cca75872bc74cfad Mon Sep 17 00:00:00 2001
+From: arealjim <6187715+arealjim@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 02:30:13 +0000
+Subject: [PATCH] android-vr: play headset audio only from the connected server
+
+The Wi-Fi audio receiver binds port 9947 on every interface and played any well-formed packet that reached it, so any device on the network could play sound in the headset. Pass the server address the client connected to into StartUdp, skip datagrams from any other address, and log the first one skipped. USB is unchanged: it connects to 127.0.0.1.
+---
+ .../app/src/main/cpp/AudioPlayer.cpp          | 20 ++++++++++++++++++-
+ .../android-vr/app/src/main/cpp/AudioPlayer.h |  5 ++++-
+ clients/android-vr/app/src/main/cpp/XrApp.cpp |  2 +-
+ 3 files changed, 24 insertions(+), 3 deletions(-)
+
+diff --git a/clients/android-vr/app/src/main/cpp/AudioPlayer.cpp b/clients/android-vr/app/src/main/cpp/AudioPlayer.cpp
+index 1903690..a84612f 100644
+--- a/clients/android-vr/app/src/main/cpp/AudioPlayer.cpp
++++ b/clients/android-vr/app/src/main/cpp/AudioPlayer.cpp
+@@ -58,9 +58,14 @@ AudioPlayer::~AudioPlayer()
+     Stop();
+ }
+ 
+-bool AudioPlayer::StartUdp(uint16_t audioPort, uint32_t sampleRateHz)
++bool AudioPlayer::StartUdp(const char* serverIp, uint16_t audioPort, uint32_t sampleRateHz)
+ {
+     Stop();
++    if (serverIp == nullptr || inet_pton(AF_INET, serverIp, &serverAddr_) != 1)
++    {
++        LOGE("No valid server address for UDP audio");
++        return false;
++    }
+     audioPort_ = audioPort != 0 ? audioPort : protocol::AUDIO_PORT;
+     sampleRateHz_ = sampleRateHz != 0 ? sampleRateHz : 48000;
+     useTcp_ = false;
+@@ -309,6 +314,7 @@ aaudio_data_callback_result_t AudioPlayer::OnAudioData(float* output, int32_t nu
+ void AudioPlayer::ReceiveUdpThread()
+ {
+     std::vector<uint8_t> buf(4096);
++    bool loggedOtherSender = false;
+     const int sock = socket_.load(std::memory_order_acquire);
+     while (running_.load() && sock >= 0)
+     {
+@@ -320,6 +326,18 @@ void AudioPlayer::ReceiveUdpThread()
+         {
+             continue;
+         }
++        // The port is open to the whole network: play only what the connected Mac sent.
++        if (src.sin_addr.s_addr != serverAddr_.s_addr)
++        {
++            if (!loggedOtherSender)
++            {
++                loggedOtherSender = true;
++                char ip[INET_ADDRSTRLEN] = {};
++                inet_ntop(AF_INET, &src.sin_addr, ip, sizeof(ip));
++                LOGW("Ignoring UDP audio from %s: not the connected server", ip);
++            }
++            continue;
++        }
+         protocol::AudioPacketHeader hdr = {};
+         std::memcpy(&hdr, buf.data(), sizeof(hdr));
+         if (hdr.channels != kChannels ||
+diff --git a/clients/android-vr/app/src/main/cpp/AudioPlayer.h b/clients/android-vr/app/src/main/cpp/AudioPlayer.h
+index 005553f..ac14811 100644
+--- a/clients/android-vr/app/src/main/cpp/AudioPlayer.h
++++ b/clients/android-vr/app/src/main/cpp/AudioPlayer.h
+@@ -5,6 +5,7 @@
+ #include <aaudio/AAudio.h>
+ #include <atomic>
+ #include <cstdint>
++#include <netinet/in.h>
+ #include <thread>
+ #include <vector>
+ 
+@@ -32,7 +33,8 @@ class AudioPlayer
+     AudioPlayer(const AudioPlayer&) = delete;
+     AudioPlayer& operator=(const AudioPlayer&) = delete;
+ 
+-    bool StartUdp(uint16_t audioPort, uint32_t sampleRateHz = 48000);
++    // Plays only datagrams sent from serverIp (dotted IPv4), the Mac this client connected to.
++    bool StartUdp(const char* serverIp, uint16_t audioPort, uint32_t sampleRateHz = 48000);
+     bool StartTcp(uint16_t audioPort, uint32_t sampleRateHz = 48000);
+     void Stop();
+ 
+@@ -62,6 +64,7 @@ class AudioPlayer
+ 
+     AAudioStream* stream_ = nullptr;
+     std::atomic<int> socket_{-1};
++    in_addr serverAddr_ = {}; // set before the UDP thread starts, read only by it
+     uint16_t audioPort_ = protocol::AUDIO_PORT;
+     uint32_t sampleRateHz_ = 48000;
+     bool useTcp_ = false;
+diff --git a/clients/android-vr/app/src/main/cpp/XrApp.cpp b/clients/android-vr/app/src/main/cpp/XrApp.cpp
+index ab9aa85..7938376 100644
+--- a/clients/android-vr/app/src/main/cpp/XrApp.cpp
++++ b/clients/android-vr/app/src/main/cpp/XrApp.cpp
+@@ -2787,7 +2787,7 @@ void XrApp::ConfigureServerConnection(const protocol::ServerAnnounce& server,
+         }
+         else
+         {
+-            audioPlayer_->StartUdp(audioPort, audioRate);
++            audioPlayer_->StartUdp(serverIp, audioPort, audioRate);
+         }
+     }
+ 
+-- 
+2.53.0
+
